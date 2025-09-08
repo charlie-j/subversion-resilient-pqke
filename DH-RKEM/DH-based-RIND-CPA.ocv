@@ -1,0 +1,111 @@
+(* In this file, we prove that the DHKEM built over the X25519 is a rind-cpa-b RKEM *)
+
+
+
+set autoExpand=false.
+set autoMove = false.
+set autoSARename = false.
+set autoMergeBranches = false.
+set autoMergeArrays = false.
+set autoRemoveAssignFindCond = false.
+set autoRemoveIfFindCond = false.
+set autoMove = false.
+
+
+proof
+{
+remove_assign binder pk';
+
+expand;
+
+remove_assign binder K;
+
+replace at_nth 1 1 "sec: kemsec <- {[0-9]+}" " H(hk_2, gexp(gexp(g, a), mult(seed, b)))";
+replace at_nth 1 1 "sec: kemsec <- {[0-9]+}" " H(hk_2, gexp(gexp(g, a), mult(b, seed)))";
+replace at_nth 1 1 "sec: kemsec <- {[0-9]+}" " H(hk_2, gexp(gexp(gexp(g, a), b), seed))";
+replace at_nth 1 1 "sec: kemsec <- {[0-9]+}" " H(hk_2, gexp(gexp(g, mult(a, b)), seed))";
+
+
+
+crypto rom(H);
+expand;
+remove_assign binder x_O_1;
+
+
+use inv;
+
+replace at_nth 2 1 "{[0-9]+}({[0-9]+}x1" " (is_zero(seed) && is_zero_G(x1)) ||  (subGtoG(gdiv(x1,seed)) = gexp(g, mult(a, b))) ";
+
+
+replace at_nth 1 1 "{[0-9]+}({[0-9]+}gexp" "(is_zero(seed) && is_zero_G(x1[ri])) || (subGtoG(gdiv(x1[ri],seed)) = gexp(g, mult(a, b))) ";
+use -inv;
+
+
+all_simplify;
+
+crypto gdh(gexp_div_8);
+success
+}
+
+type Z [bounded,large,nonuniform]. (* Exponents *)
+type G [bounded,large,nonuniform]. (* Diffie-Hellman group *)
+type subG [bounded,large,nonuniform]. (* Diffie-Hellman group *)
+
+
+expand DH_X25519(G, Z, g, gexp, mult, subG, g_8, gexp_div_8, gexp_div_8', pow8, subGtoG, is_zero_G, is_zero_subG).
+proba psqGDH.
+proba pDistRerandom.
+expand GDH_RSR(subG, Z, g_8, gexp_div_8, gexp_div_8', mult, psqGDH, pDistRerandom).
+
+
+fun is_zero(Z) : bool.
+fun gdiv(G,Z) : subG.
+
+
+equation(inv) forall X,Y:G, z:Z;
+ ((is_zero(z) && is_zero_G(X)) || subGtoG(gdiv(X,z)) = Y) =   ( X = gexp(Y, z)) [manual].
+
+
+param N.
+
+(* ROM *)
+type hashkey [fixed].
+type kemsec [bounded,large].
+expand ROM_hash_large_1(hashkey, G, kemsec, H, hashoracle, qF).
+
+
+
+param Nc, Qeperuser, Ns.
+
+
+
+
+
+letfun kemgen() =
+       a <-R Z;  (a, gexp(g,a)).
+
+letfun encaps(hk:hashkey, pk:G) =   b <-R Z; (H(hk,gexp(pk,b)), gexp(g,b)).
+
+
+(* RIND-CPA-b game *)
+query secret sec.
+process
+Oinit() :=
+  hk <-R hashkey; return();
+  (run hashoracle(hk))
+  |
+    (Opk() :=
+    let (sk : Z,pk : G) = kemgen() in
+    return(pk) (* pk = g^a *);
+   
+	(* seed <- A( pk) *)
+	   OEncaps(seed:Z)  :=
+	    (* Rerand *)
+	    (* if not zero rs *)
+	    if not(is_zero(seed)) then
+             let pk' = gexp(pk, seed) in
+
+	     (* Encaps *)
+	     let (K : kemsec, ct : G) = encaps(hk, pk')  in	                  
+ 	     sec:kemsec <- K;
+	     return(ct)) (* Here, we don't return sec as it is not needed: the `query secret sec` will include an RoR oracle over sec. *)

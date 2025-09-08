@@ -1,0 +1,443 @@
+(*
+
+
+We  model in this file our hybrid KE proposal, first version.
+
+
+I (pkR) ---------------- R(skR,pkR)
+
+new skI,pkI
+          --------pkI---->   new seed
+	  		     pkI' = rand(pkI,seed)
+			     sss,ct = encaps(pkI')
+                             sig=sign(pkI',skR)		     
+    <---- sig, seed, ct---
+
+verify(sig,rand(pkI,seed),pkR)
+ssc = decaps(unrand(ct,seed),skI)
+mac_key = prf(ssc, mac_tag)
+kC = prf(ssc, key_tag)
+mac = mac(ok,mac_keyC)
+    ----  mac ---------->
+                          mac_keyS = prf(sss, mac_tag)
+			  check if mac = mac = mac(ok,mac_keyS)
+			     kS = prf(ssS,key_tag)
+
+
+
+This is a RF Initiator compatible Key exchange, where the RF behaves as follows:
+
+			        RF-I
+
+                 ---pkI-->     new seedRFI 
+
+					---- rand(pkI,seedRFI) -->
+		                        <----sig,seed,ct---
+
+<---sig, combine(seed,seedRFI),ct--   
+                            
+
+In this file, we prove the authentication, the secrecy of kC and the secrecy of kS, as long as they are established before a compromise of the long term key of the corresponding server.
+
+We try to give as many info as possible to the attacker, always giving it the key from dishonest client sessions (KC2), as well as giving it the key KS' from dishonest server sessions.
+
+*)
+
+
+proof {
+      crypto uf_cma_corrupt(sign) *;
+      success;
+
+
+
+      replace at_nth 1 1 "{[0-9]+}decap(" " injbot(get_sec(encap_r(pk_rand(r_8, kempkC), kencseed[u_1])))";
+
+     
+
+      replace at_nth 1 1 "{[0-9]+}get_sec(" " get_sec(encap_r(pk_rand(r_8[k_1], kempkgen(keyseed[k_1])), kencseed))";
+
+
+
+      crypto split_rind_cpa(encaps) [variables: keyseed -> keyseed, kencseed  -> kencseed.];
+      move array sec;
+
+
+     crypto prf(prf) *;
+     success;
+
+     crypto suf_cma(mac) *;
+     all_simplify;
+     success;
+
+      insert after "find \\[unique\\] u_86" "if pk_rand(r_8, kempkgen(keyseed_1))= pk_rand(r_8[u_86], kempkgen(keyseed_1[u_86])) then";
+      insert_event adv_loses after_nth 2 "KC: extracted"; (* we make the adversary lose if the previous condition does not happen *)
+
+
+      insert after "orfind u_102" "if pk_rand(r_8, kempkgen(keyseed_1))= pk_rand(r_8[u_102], kempkgen(keyseed_1[u_102])) then";
+      insert_event adv_loses after_nth 4 "KC: extracted"; (* same as before *)
+
+      insert after "orfind u_20" "if pk_rand(r_8, kempkgen(keyseed_1))= pk_rand(r_8[u_20], kempkgen(keyseed_1[u_20])) then";
+      insert_event adv_loses after_nth 6 "KC: extracted"; (* same as before *)
+
+      show_game occ;
+
+      success;
+
+      crypto coll_rrand [variables: keyseed_1-> keyseed ];
+      success
+      }
+      
+param NC,NS.
+
+
+type hashkey [bounded].
+type hash [fixed, large].
+type signature [bounded].
+
+type skeyseed [large, fixed].
+type sskey [bounded, large].
+type spkey [bounded, large].
+type mkey [bounded, large].
+type macinput [bounded].
+type macres [large].
+type iv [fixed, large].
+type symkey [fixed, large].
+type extracted [large, fixed].
+
+fun skp(spkey,sskey): bitstring [data].
+
+
+
+(* KEM basics*)
+(* KEM definitions *)
+type kempkey [bounded].
+type kemskey [bounded].
+type kemkeyseed [large,fixed].
+
+fun kempkgen(kemkeyseed) : kempkey.
+fun kemskgen(kemkeyseed) : kemskey.
+
+type kemciphertext.
+
+
+type kemencseed [large,fixed].
+type kemsec [large,fixed].
+
+type encapsoutput.
+
+fun encap_r(kempkey, kemencseed): encapsoutput.
+
+fun kempair(kemsec,kemciphertext) : encapsoutput [data].
+fun get_ct(encapsoutput) : kemciphertext.
+fun get_sec(encapsoutput) : kemsec.
+
+letfun encap(pk : kempkey) =
+   kseed <-R kemencseed;
+   encap_r(pk,kseed).
+
+fun injbot(kemsec):bitstringbot [data].
+
+
+equation forall e: encapsoutput;
+   kempair(get_sec(e),get_ct(e)) = e.
+
+equation forall s:kemsec, c:kemciphertext;
+   get_ct(kempair(s,c)) = c.
+
+equation forall s:kemsec, c:kemciphertext;
+   get_sec(kempair(s,c)) = s.
+
+proba Pkemkeycoll.
+proba Pkemctxtcoll.
+
+
+collision r <-R kemkeyseed; forall Y: kempkey;
+	  return(kempkgen(r) = Y) <=(Pkemkeycoll)=> return(false) if Y independent-of r.
+
+collision r <-R kemkeyseed; k <-R kemencseed; forall Y: kemciphertext;
+	  return(get_ct(encap_r(kempkgen(r),k)) = Y) <=(Pkemctxtcoll)=> return(false) if Y independent-of k.
+
+
+proba Pkemcca.
+
+(* Re-randomizers *)
+type rseed [large,fixed].
+
+
+fun pk_rand(rseed,kempkey):kempkey.
+
+fun decap(kemciphertext, kemskey, rseed): bitstringbot.
+
+
+letfun kem_encap(pk:kempkey, ks:kemencseed) = get_ct(encap_r(pk,ks)).
+letfun kem_secret(pk:kempkey, ks:kemencseed) = get_sec(encap_r(pk,ks)).
+
+equation forall rs:rseed, sks:kemkeyseed, kes:kemencseed;
+
+ injbot(kem_secret(pk_rand(rs,kempkgen(sks)), kes)) =
+ decap(  kem_encap(pk_rand(rs,kempkgen(sks)), kes),    kemskgen(sks), rs).
+
+proba Prand.
+param Npk,Ntest.
+
+proba Penc.
+param Nc, Qeperuser, Ns.
+
+event SingleUseSeed.
+event DishonnestComp.
+event UsedKey.
+
+table used(kemkeyseed).
+
+equiv(split_rind_cpa(encaps))
+    foreach i <= Nc do keyseed <-R kemkeyseed; 
+      (Opk() := return(kempkgen(keyseed))
+      |
+      Oleak() := return(keyseed))
+      |
+      foreach ie <= Qeperuser do
+    
+         kencseed <-R kemencseed;(
+           OE(pk_E:kempkey)   :=		     
+	      return(  kem_encap(pk_E, kencseed) )
+	  |	  
+	   foreach ns <= Ns do	  
+	   OS(pk_S:kempkey,rs:rseed)  [useful_change]  :=
+    	       return(  kem_secret(pk_rand(rs,pk_S), kencseed) )
+	   )
+
+
+
+  <=(Penc(time, Nc, #OE))=>
+    foreach i <= Nc do keyseed <-R kemkeyseed;
+      (Opk() := return(kempkgen(keyseed))
+      |
+      	    	   
+      Oleak() := leak : bool <-true;
+                 get used(=keyseed) in event_abort UsedKey else return(keyseed))
+   |
+   foreach ie <= Qeperuser do
+    
+      kencseed <-R kemencseed; sec <-R kemsec; (
+           OE(pk_E:kempkey)   :=
+	      return(  kem_encap(pk_E, kencseed) )
+	   |
+	   foreach ns <= Ns do
+	   OS(pk_S:kempkey,rs:rseed)  :=
+	      if defined(pk_E) then
+	      (
+  	      	find i1 <= Ns suchthat defined(pk_S[i1],rs[i1]) &&  pk_rand(rs[i1],pk_S[i1])<>pk_E then
+		event_abort SingleUseSeed
+		else
+		find i2 <= Nc suchthat defined(keyseed[i2]) && pk_S = kempkgen(keyseed[i2])  then
+		    if defined(leak[i2]) then
+
+		   return( kem_secret(pk_E, kencseed) )					    
+		 else
+		      insert used(keyseed[i2]);
+  	 	      return(sec)
+			    
+		 else
+		   return( kem_secret(pk_E, kencseed) )
+		)
+		else event_abort SingleUseSeed
+	
+	    )
+
+.
+
+equiv(coll_rrand)
+foreach i <= Npk do
+ keyseed <-R kemkeyseed;
+ (
+    Opk() := return(kempkgen(keyseed))
+    |
+    Odec(ct:kemciphertext, r:rseed) := return(decap(ct, kemskgen(keyseed),r))
+    |
+    foreach j'<= Ntest do  Opkr(r1:rseed,r2:rseed, j<=Npk) [useful_change] :=   return(pk_rand(r1, kempkgen(keyseed))= pk_rand(r2, kempkgen(keyseed[j]))  )
+    
+    )
+
+ <=(Prand)=>  [computational]
+foreach i <= Npk do
+ keyseed <-R kemkeyseed;
+ (
+    Opk() := return(kempkgen(keyseed))
+    |
+    Odec(ct:kemciphertext,r:rseed) := return(decap(ct, kemskgen(keyseed),r))
+    |
+        foreach j'<= Ntest do  Opkr(r1:rseed,r2:rseed, j<=Npk) :=   return(j=i  )
+    
+    )
+.
+
+
+(* signature *)
+
+proba Psign.
+proba Psigncoll.
+
+expand UF_CMA_proba_signature(skeyseed, spkey, sskey, bitstring, signature, sskgen, spkgen, sign, check, Psign, Psigncoll).
+
+letfun kgen_s () = r <-R skeyseed; skp(spkgen(r), sskgen(r)).
+
+
+(* key table *)
+
+table trusted_hosts(spkey).
+
+(* PRF for KDF *)
+proba Pprf.
+
+
+expand PRF(kemsec, bitstring, extracted, prf, Pprf).
+
+
+(* MAC code *)
+proba Pmac.
+expand SUF_CMA_proba_mac(extracted, bitstring, bitstring, mac, maccheck, Pmac).
+
+(* Secret *)
+
+
+query secret KC public_vars KC2.
+
+query secret KS public_vars KC2.
+
+(* Authentication property *)
+
+event endC(kempkey,kemciphertext,spkey).
+event beginS(kempkey,kemciphertext,spkey).
+
+query x: kempkey, y: kemciphertext, pk:spkey;
+      inj-event(endC(x,y,pk)) ==> inj-event(beginS(x,y,pk)).
+
+
+
+fun concat3(kempkey,kemciphertext,spkey):bitstring [data].
+
+const keytag:bitstring.
+
+
+const mac_tag : bitstring.
+const key_tag : bitstring.
+const ok:bitstring.
+
+
+(* Server *)
+
+
+
+let processS(pkS: spkey, skS: sskey) =
+          key_exchange2S(kempkS:kempkey) :=
+	  
+	  r <-R rseed; (* the rerandomizing share *)
+	  kempkSr <- pk_rand(r,kempkS);
+	  
+	  (* KEM part *)
+	  kencseed <-R kemencseed;
+	  fencap <- encap_r(kempkSr,kencseed);	 
+	  ctS <- get_ct(fencap);
+
+	  event beginS(kempkSr,ctS, pkS);	  
+	  (* KEM part *)
+	  tsS <-  concat3(kempkSr, ctS, pkS);
+          sS <- sign(tsS, skS);
+	  
+          return (sS, r, ctS);
+
+         key_exchange4S(macS:bitstring) :=
+	 (* if honest sid session *)
+	 find k <= NC suchthat defined(kempkCr[k]) && kempkSr = kempkCr[k] then
+	  (ssS <- get_sec(fencap);
+          mac_keyS <- prf(ssS,mac_tag);
+	  if maccheck(ok,mac_keyS,macS) then
+	     KS:extracted <- prf(ssS,key_tag);
+	     yield)
+	 else
+	   (ssS <- get_sec(fencap);
+	    mac_keyS <- prf(ssS,mac_tag);
+	    KS' <- prf(ssS,key_tag);
+       	    if maccheck(ok,mac_keyS,macS) then
+	             (* dishonest case, we leak the secret at the end *)
+ 	     return(KS')
+
+)	 
+.
+
+(* Client *)
+
+let processC(pkSC:spkey) =
+        
+        (key_exchange1CHon(m: bitstring) :=
+	     keyseed <-R kemkeyseed;
+       	     kempkC <- kempkgen(keyseed);
+             return (kempkC);
+
+        key_exchange3CHon(sC:signature, r:rseed, ctC:kemciphertext) :=
+	     honestSession :bool <- if defined(corruptedServer) then false else true;
+	     if honestSession then
+	     (
+	     kempkCr : kempkey <- pk_rand(r,kempkC);
+	     tsC <- concat3(kempkCr,ctC,pkSC);
+             if check(tsC,pkSC,sC) then
+             (
+	     let injbot(ssC) = decap(ctC, kemskgen(keyseed),r) in
+	     mac_keyC <- prf(ssC,mac_tag);
+	     KC:extracted <- prf(ssC,key_tag);
+	     event endC( kempkCr,ctC, pkSC);	     
+	     return(mac(ok,mac_keyC))))
+	     else	     
+	     yield
+	     )
+|
+   (key_exchange1Dis(m: bitstring) :=
+	     keyseed2 <-R kemkeyseed;
+       	     kempkC' <- kempkgen(keyseed2);
+             return (kempkC');
+
+
+        key_exchange3CDis(sC':signature, r':rseed, ctC':kemciphertext) :=
+	     honestSession :bool <- if defined(corruptedServer) then false else true;
+	     if honestSession then
+	     yield
+	     else
+	     (
+	     kempkCr2 : kempkey <- pk_rand(r',kempkC');
+	     tsC' <- concat3(kempkCr2,ctC',pkSC);
+             if check(tsC',pkSC,sC') then
+             (
+	     let injbot(ssC) = decap(ctC', kemskgen(keyseed2),r') in
+	     mac_keyC <- prf(ssC,mac_tag);
+	     KC2:extracted <- prf(ssC,key_tag);
+	     return(mac(ok,mac_keyC))))
+	
+	     )
+.
+	     
+
+
+param Ni.
+
+process
+	foreach j <= Ni do
+	Ostart() :=
+        let skp(pkS0: spkey,skS0: sskey) = kgen_s() in
+        insert trusted_hosts(pkS0);
+        return (pkS0);
+        ((foreach iA <= NS do run processS(pkS0,skS0)) | (foreach iB <= NC do run processC(pkS0)
+	| Corrupt() := corruptedServer : bool <- true; return(skS0) 
+
+)
+	
+)
+
+
+(*
+Expected result:
+All queries proved.
+
+real	0m1,311s
+user	0m1,275s
+sys	0m0,024s
+*)
